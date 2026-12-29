@@ -11,7 +11,7 @@ CONTENT_TYPE = {"html": "text/html", "json": "application/json"}
 
 def route(path):
     if path == "/":
-        return 200, "html", HTML.format(version=VERSION).encode()
+        return 200, "html", HTML.replace("{version}", VERSION).encode()
     if path == "/health":
         return 200, "json", json.dumps({"status": "ok"}).encode()
     if path == "/version":
