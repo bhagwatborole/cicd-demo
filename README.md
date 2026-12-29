@@ -216,7 +216,7 @@ GitHub repo -> Settings -> Secrets and variables -> Actions -> Variables
 ### Step 6 -- Push Code
 ```bash
 git init -b main
-git remote add origin git@github.com:<YOUR_GITHUB_USERNAME>/cicd-demo.git
+git remote add origin https://github.com/<YOUR_GITHUB_USERNAME>/cicd-demo.git
 
 git add .gitignore app tests
 git commit -m "feat: add API with health, version and metrics"
@@ -377,19 +377,7 @@ del C:\Users\<YOUR_USERNAME>\.aws\credentials
 del C:\Users\<YOUR_USERNAME>\.aws\config
 ```
 
-### Step 8 -- Remove SSH key from GitHub
-```
-GitHub -> Settings -> SSH and GPG keys -> github_personal -> Delete
-```
-
-### Step 9 -- Delete local SSH key and config
-```bash
-del C:\Users\<YOUR_USERNAME>\.ssh\github_personal
-del C:\Users\<YOUR_USERNAME>\.ssh\github_personal.pub
-```
-Also remove the `Host github.com` block from `C:\Users\<YOUR_USERNAME>\.ssh\config`.
-
-### Step 10 -- Verify nothing is left running
+### Step 8 -- Verify nothing is left running
 ```bash
 aws ec2 describe-instances --filters "Name=tag:Name,Values=cicd-demo" --query 'Reservations[].Instances[].InstanceId'
 aws ecr describe-repositories --query 'repositories[?repositoryName==`cicd-demo`]'
