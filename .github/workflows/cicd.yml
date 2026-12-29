@@ -1,7 +1,5 @@
 name: cicd
 on: [push]
-permissions:
-  contents: read
 concurrency: cicd-${{ github.ref }}
 jobs:
   test:
