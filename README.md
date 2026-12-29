@@ -5,48 +5,55 @@
 **Live app:** http://cicd-demo.13.235.86.79.nip.io
 
 ```
-┌─────────────┐    ┌──────────────────────────────────────────────────────┐    ┌─────────────────┐
-│  git push   │───▶│              GitHub Actions Pipeline                  │───▶│   EC2 + k3s     │
-└─────────────┘    │  test → build → ECR push → scan → SSM deploy → smoke │    │  ap-south-1     │
-                   └──────────────────────────────────────────────────────┘    └─────────────────┘
+┌─────────────┐    ┌──────────────────────────────────────────────────────┐    ┌──────────────────┐
+│  git push   │───▶│              GitHub Actions Pipeline                  │───▶│  EC2 + k3s       │
+└─────────────┘    │  test → build → ECR push → scan → SSM deploy → smoke │    │  ap-south-1      │
+                   └──────────────────────────────────────────────────────┘    └──────────────────┘
 ```
 
 ---
 
 ## What This Project Does
 
-A Python JSON API is automatically tested, containerised, security-scanned and deployed to a single-node Kubernetes cluster on AWS on every push to `main`. No stored AWS credentials anywhere — GitHub authenticates to AWS using OIDC.
+A Python web app serves a live HTML dashboard and a JSON API. Every push to GitHub automatically runs tests, builds a Docker image, scans it for vulnerabilities, and deploys it to a single-node Kubernetes cluster on AWS — with zero stored credentials and automatic rollback if the deploy fails.
 
 ---
 
-## Features Used
+## Live App
 
-| Feature | Tool | Purpose |
-|---|---|---|
-| Unit testing | Python unittest | 3 tests run on every push, any branch |
-| Docker build check | Docker | Validates image builds on every push |
-| Container registry | AWS ECR | Stores versioned Docker images tagged by commit SHA |
-| Vulnerability scanning | ECR scan-on-push | Blocks deploy if CRITICAL CVEs found |
-| Keyless auth | GitHub OIDC + AWS IAM | No stored AWS keys — GitHub proves identity via JWT |
-| Infrastructure as code | Terraform | All AWS resources defined, versioned and reproducible |
-| Container orchestration | k3s (lightweight Kubernetes) | Real Kubernetes without EKS cost |
-| Remote execution | AWS SSM | Deploy commands sent to EC2 without opening SSH port |
-| Automatic rollback | kubectl rollout undo | Failed readiness probe triggers instant rollback |
-| Observability | CloudWatch Logs + Alarm | App logs streamed, error count alarms on threshold |
-| Smoke test | curl | Confirms new version SHA is live after every deploy |
-| Free DNS | nip.io | Pretty URL without buying a domain |
+The app serves an HTML landing page at `/` showing the deployed commit SHA, all API endpoints and the full tech stack. No domain purchase needed — uses [nip.io](https://nip.io) free wildcard DNS.
 
----
-
-## API Endpoints
-
-| Endpoint | Response |
+| URL | What you see |
 |---|---|
-| `GET /` | Welcome message + version |
-| `GET /health` | `{"status": "ok"}` |
-| `GET /version` | Current deployed commit SHA |
-| `GET /metrics` | Request count, error count, uptime |
-| `GET /error` | Triggers a 500 (used to test CloudWatch alarm) |
+| `http://cicd-demo.13.235.86.79.nip.io` | HTML dashboard (dark theme, live version) |
+| `http://cicd-demo.13.235.86.79.nip.io/health` | `{"status": "ok"}` |
+| `http://cicd-demo.13.235.86.79.nip.io/version` | Deployed commit SHA |
+| `http://cicd-demo.13.235.86.79.nip.io/metrics` | Request count, error count, uptime |
+| `http://cicd-demo.13.235.86.79.nip.io/error` | 500 response — triggers CloudWatch alarm |
+
+---
+
+## Features
+
+| Feature | Tool | Detail |
+|---|---|---|
+| HTML landing page | Python stdlib | Served at `/`, shows live version and endpoints |
+| Unit tests (4) | Python unittest | Run on every push, any branch — blocks deploy on failure |
+| Docker build check | Docker | Validates image builds correctly on every push |
+| Container registry | AWS ECR | Images tagged by commit SHA, stored in ap-south-1 |
+| Vulnerability scanning | ECR scan-on-push | Automatically scans every pushed image |
+| Security gate | GitHub Actions | Blocks deploy if any CRITICAL CVE found |
+| Keyless AWS auth | GitHub OIDC + IAM | Short-lived JWT — no stored AWS keys anywhere |
+| Infrastructure as code | Terraform | All AWS resources defined, versioned, reproducible |
+| Container orchestration | k3s | Real Kubernetes API without EKS control plane cost |
+| Remote execution | AWS SSM | Deploy commands sent to EC2 — no SSH port open |
+| Rolling deploy | kubectl | Zero-downtime: new pod ready before old one removed |
+| Automatic rollback | kubectl rollout undo | Failed readiness probe triggers instant rollback |
+| Structured logging | JSON stdout | Every request logged with level, path, status, version |
+| Log streaming | CloudWatch Agent | Pod logs shipped to `/cicd-demo/app` log group |
+| Error alerting | CloudWatch Alarm | Triggers when ERROR log count >= 1 in 60 seconds |
+| Smoke test | curl | Confirms new commit SHA is live after every deploy |
+| Free domain | nip.io | `cicd-demo.13.235.86.79.nip.io` — no signup needed |
 
 ---
 
@@ -57,26 +64,50 @@ GitHub Actions Runner
   │
   ├── OIDC token ──▶ AWS STS ──▶ IAM Role (cicd-demo-github)
   │                                    │
-  ├── docker push ──────────────▶ ECR Repository
-  │                                    │ scan-on-push
-  │                                    ▼
-  │                              ECR Image Scan
-  │                              (blocks on CRITICAL)
+  ├── docker push ──────────────▶ ECR Repository (cicd-demo)
+  │                                    │ scan-on-push → blocks CRITICAL CVEs
   │
   └── SSM SendCommand ──▶ EC2 t3.small (ap-south-1)
                                │
                                ├── k3s (Kubernetes)
-                               │     └── Deployment: web
-                               │           └── Pod: python app
+                               │     └── Deployment: web (1 replica)
+                               │           ├── Rolling update (maxSurge: 1)
+                               │           ├── Readiness probe: GET /health
+                               │           └── Rollback on probe failure
                                │
                                ├── IAM Role (cicd-demo-ec2)
-                               │     ├── SSM access
-                               │     ├── ECR pull
-                               │     └── CloudWatch write
+                               │     ├── AmazonSSMManagedInstanceCore
+                               │     ├── AmazonEC2ContainerRegistryReadOnly
+                               │     └── CloudWatchAgentServerPolicy
                                │
                                └── CloudWatch Agent
                                      └── /cicd-demo/app log group
-                                           └── ERROR metric → Alarm
+                                           ├── Metric filter: ERROR lines
+                                           └── Alarm: count >= 1 per 60s
+```
+
+---
+
+## Repository Structure
+
+```
+cicd-demo/
+├── app/
+│   ├── __init__.py
+│   └── server.py          # Python app — HTML page + JSON API
+├── tests/
+│   ├── __init__.py
+│   └── test_app.py        # 4 unit tests
+├── deploy/
+│   └── deploy.sh          # k3s deploy + rollback script
+├── infra/
+│   ├── main.tf            # All AWS resources (Terraform)
+│   └── userdata.sh        # EC2 bootstrap: k3s + CloudWatch agent
+├── .github/
+│   └── workflows/
+│       └── cicd.yml       # GitHub Actions pipeline
+├── Dockerfile             # Non-root Alpine image
+└── README.md
 ```
 
 ---
@@ -84,19 +115,29 @@ GitHub Actions Runner
 ## Manual Setup Steps (One Time)
 
 ### 1. AWS Account and IAM User
-- Created a new AWS account (free tier / credits)
-- Created IAM user `cicd-admin` with `AdministratorAccess`
-- Generated Access Key + Secret Key
-- Ran `aws configure` with region `ap-south-1`
+- Created a new AWS account (free tier / $100 credits)
+- Logged in as root → IAM → Users → Create user `cicd-admin`
+- Attached `AdministratorAccess` policy
+- Created Access Key → copied Key ID and Secret
+- Ran on local machine:
+```bash
+aws configure
+# AWS Access Key ID: AKIA...
+# AWS Secret Access Key: ...
+# Default region: ap-south-1
+# Output format: json
+```
+- Verified with: `aws sts get-caller-identity`
 
 ### 2. S3 Bucket for Terraform State
 ```bash
 aws s3 mb s3://cicd-demo-state-595786915143 --region ap-south-1
 ```
+Bucket name uses account ID to guarantee global uniqueness.
 
 ### 3. GitHub Repository
 - Created empty public repo `cicd-demo` at github.com
-- No README, no .gitignore (added via commits)
+- No README, no .gitignore (added via commits for clean history)
 
 ### 4. Terraform — Provision All AWS Infrastructure
 ```bash
@@ -108,21 +149,22 @@ terraform init \
 terraform apply -var "github_sub_prefix=repo:bhagwatborole/cicd-demo"
 ```
 
-This creates:
-- ECR repository with scan-on-push enabled
-- EC2 t3.small running Amazon Linux 2023
-- k3s installed via userdata script
-- Security group (port 80 open, no SSH)
-- IAM role for EC2 (SSM + ECR + CloudWatch)
-- IAM OIDC provider trusting GitHub Actions
-- IAM role for GitHub Actions (keyless deploy)
-- CloudWatch log group, metric filter and alarm
+Resources created:
+- ECR repository `cicd-demo` with scan-on-push
+- EC2 t3.small (Amazon Linux 2023) with k3s via userdata
+- Security group: port 80 open, no SSH
+- IAM role for EC2 (SSM + ECR pull + CloudWatch write)
+- IAM OIDC provider trusting `token.actions.githubusercontent.com`
+- IAM role `cicd-demo-github` for GitHub Actions (keyless deploy)
+- CloudWatch log group `/cicd-demo/app` (7 day retention)
+- CloudWatch metric filter counting ERROR lines
+- CloudWatch alarm triggering on errors >= 1
 
 ### 5. Set GitHub Repository Variables
-From Terraform outputs, add 3 variables in GitHub repo:
+Terraform outputs 3 values. Add them as repository variables:
 Settings → Secrets and variables → Actions → Variables
 
-| Variable | Value |
+| Variable | Example Value |
 |---|---|
 | `AWS_ROLE_ARN` | `arn:aws:iam::595786915143:role/cicd-demo-github` |
 | `INSTANCE_ID` | `i-09f78ce33e4457856` |
@@ -158,27 +200,41 @@ The pipeline triggers on the final push and deploys automatically.
 
 ---
 
-## Pipeline Steps (Automated on Every Push)
+## Pipeline — Step by Step (Automated)
 
 ```
 Every push (any branch)
   └── test job
-        ├── python3 -m unittest   ← 3 unit tests
-        └── docker build          ← validates Dockerfile
+        ├── actions/checkout@v5
+        ├── python3 -m unittest    ← 4 unit tests (health, version, 404, HTML)
+        └── docker build           ← validates Dockerfile syntax and build
 
-Push to main only
-  └── deploy job (needs: test)
-        ├── OIDC login to AWS     ← no stored keys
-        ├── ECR login
-        ├── docker build + push   ← tagged with commit SHA
-        ├── ECR scan wait         ← waits for vulnerability scan
-        ├── security gate         ← fails if CRITICAL CVEs found
-        ├── SSM send-command      ← runs deploy.sh on EC2
-        │     ├── kubectl apply   ← rolling update
-        │     ├── readiness probe ← health check before traffic
-        │     └── rollback        ← kubectl rollout undo on failure
-        └── smoke test            ← curl /version confirms new SHA live
+Push to main only (needs test to pass)
+  └── deploy job
+        ├── OIDC login             ← GitHub JWT → AWS STS → temp credentials
+        ├── ECR login              ← docker login via aws-actions/amazon-ecr-login
+        ├── docker build + push    ← image tagged with full commit SHA
+        ├── ECR scan wait          ← waits for AWS to complete vulnerability scan
+        ├── security gate          ← reads CRITICAL count, exits 1 if any found
+        ├── SSM send-command       ← base64 encodes deploy.sh, sends to EC2
+        │     ├── ECR login on EC2
+        │     ├── kubectl apply    ← Deployment + LoadBalancer Service
+        │     ├── readiness probe  ← GET /health must return 200
+        │     ├── rollout status   ← waits up to 120s
+        │     └── rollback         ← kubectl rollout undo if timeout/failure
+        └── smoke test             ← curl /version, grep for commit SHA
 ```
+
+---
+
+## Unit Tests (4 tests)
+
+| Test | What it checks |
+|---|---|
+| `test_health` | `/health` returns HTTP 200 |
+| `test_version` | `/version` response contains `version` key |
+| `test_unknown` | unknown path returns HTTP 404 |
+| `test_home_is_html` | `/` returns HTTP 200 with `html` content type |
 
 ---
 
@@ -186,25 +242,26 @@ Push to main only
 
 To demonstrate automatic rollback:
 1. Set `PROBE=/broken` in `deploy/deploy.sh`
-2. Commit and push — the readiness probe fails, k3s rolls back to previous version
-3. Old version continues serving traffic
+2. Commit and push — readiness probe fails, k3s rolls back automatically
+3. Old version continues serving — zero downtime
 4. Revert: `git revert HEAD && git push`
 
 ---
 
 ## CloudWatch Alarm Demo
 
-Open `http://cicd-demo.13.235.86.79.nip.io/error` once — this returns a 500, which logs `ERROR` to CloudWatch. The metric filter counts it and the alarm triggers within 60 seconds.
+Open `http://cicd-demo.13.235.86.79.nip.io/error` — returns a 500, logs `ERROR` to CloudWatch. The metric filter counts it and the alarm triggers within 60 seconds. Visible in AWS Console → CloudWatch → Alarms.
 
 ---
 
 ## Design Decisions
 
-- **k3s over EKS** — real Kubernetes API, rolling updates and rollback, zero control plane cost (~$15/month vs ~$75/month for EKS)
-- **OIDC over stored keys** — GitHub JWT tokens are short-lived and scoped to one repo and branch, no rotation needed
+- **k3s over EKS** — real Kubernetes API, rolling updates and rollback, zero control plane cost (~$0 vs ~$75/month for EKS)
+- **OIDC over stored keys** — GitHub JWT tokens are short-lived, scoped to one repo and branch, no rotation needed, no secret leaks possible
 - **SSM over SSH** — no inbound ports open, no key management, full audit trail in CloudWatch
 - **ECR scan gate** — critical CVEs block deploy automatically, not just reported
-- **Single EC2** — sufficient for a demo; production would use EKS across multiple AZs
+- **nip.io** — free wildcard DNS, no domain purchase, works instantly with any IP
+- **Single EC2** — sufficient for a demo; production would use EKS across multiple AZs with auto-scaling
 
 ---
 
@@ -219,8 +276,9 @@ aws s3 rb s3://cicd-demo-state-595786915143 --force
 
 ## In Production
 
-- EKS across 3 AZs with auto-scaling
-- HTTPS with ACM certificate behind ALB
+- EKS across 3 AZs with Horizontal Pod Autoscaler
+- HTTPS with ACM certificate behind Application Load Balancer
 - PR-based approvals before deploy to production
-- Prometheus + Grafana for metrics
-- Separate staging environment
+- Prometheus + Grafana for metrics dashboards
+- Separate staging environment with identical Terraform config
+- Image signing with AWS Signer
