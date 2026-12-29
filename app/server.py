@@ -7,7 +7,7 @@ COUNT = {"requests": 0, "errors": 0}
 
 def route(path):
     if path == "/":
-        return 200, {"message": "Hello from the pipeline", "version": VERSION}
+        return 200, {"message": "Hello from the CI/CD pipeline - bhagwatborole", "version": VERSION}
     if path == "/health":
         return 200, {"status": "ok"}
     if path == "/version":
