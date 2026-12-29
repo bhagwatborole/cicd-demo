@@ -12,6 +12,11 @@ terraform {
 provider "aws" { region = var.region }
 
 variable "region" { default = "ap-south-1" }
+variable "state_bucket" {
+  description = "S3 bucket name for Terraform state"
+  type        = string
+  default     = "cicd-demo-state-595786915143"
+}
 variable "github_sub_prefix" {
   description = "From repo Settings > Actions > OIDC, e.g. repo:name@123/cicd-demo@456"
   type        = string
@@ -140,13 +145,32 @@ resource "aws_iam_role_policy" "deploy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      # ECR
       { Effect = "Allow", Action = ["ecr:GetAuthorizationToken", "ssm:GetCommandInvocation"], Resource = "*" },
       { Effect = "Allow", Resource = aws_ecr_repository.app.arn, Action = [
         "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
         "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:BatchGetImage",
-      "ecr:DescribeImages", "ecr:DescribeImageScanFindings"] },
+        "ecr:DescribeImages", "ecr:DescribeImageScanFindings"] },
+      # SSM
       { Effect = "Allow", Action = "ssm:SendCommand", Resource = [
-      aws_instance.k3s.arn, "arn:aws:ssm:${var.region}::document/AWS-RunShellScript"] }
+        aws_instance.k3s.arn, "arn:aws:ssm:${var.region}::document/AWS-RunShellScript"] },
+      # Terraform state bucket
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"],
+        Resource = ["arn:aws:s3:::${var.state_bucket}", "arn:aws:s3:::${var.state_bucket}/*"] },
+      # Terraform — EC2, ECR, IAM, CloudWatch, SSM reads
+      { Effect = "Allow", Action = [
+        "ec2:*", "ecr:*",
+        "iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole",
+        "iam:GetRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy",
+        "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+        "iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:DeleteInstanceProfile",
+        "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile",
+        "iam:GetOpenIDConnectProvider", "iam:CreateOpenIDConnectProvider", "iam:DeleteOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint",
+        "iam:PassRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
+        "logs:*", "cloudwatch:*",
+        "ssm:GetParameter"
+      ], Resource = "*" }
     ]
   })
 }
