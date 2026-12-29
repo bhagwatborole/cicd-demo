@@ -276,12 +276,64 @@ curl http://cicd-demo.13.235.86.79.nip.io/error
 
 ---
 
-## Cleanup
+## Cleanup — Delete Everything
 
+### Step 1 — Destroy all Terraform resources
 ```bash
-cd infra && terraform destroy
-aws s3 rb s3://cicd-demo-state-595786915143 --force
+cd infra
+terraform destroy -var "github_sub_prefix=repo:bhagwatborole/cicd-demo"
+# type 'yes' when prompted
 ```
+This deletes: EC2, ECR, Security Group, IAM roles, OIDC provider, CloudWatch log group, metric filter, alarm.
+
+### Step 2 — Delete the S3 state bucket
+```bash
+# First empty the bucket, then delete it
+aws s3 rm s3://cicd-demo-state-595786915143 --recursive
+aws s3 rb s3://cicd-demo-state-595786915143
+```
+
+### Step 3 — Delete GitHub repository variables
+```
+GitHub → cicd-demo repo → Settings → Secrets and variables → Actions → Variables
+Delete: AWS_ROLE_ARN, INSTANCE_ID, APP_URL
+```
+
+### Step 4 — Delete GitHub repository (optional)
+```
+GitHub → cicd-demo repo → Settings → scroll to bottom → Delete this repository
+Type: bhagwatborole/cicd-demo → confirm
+```
+
+### Step 5 — Delete IAM user access key
+```
+AWS Console → IAM → Users → cicd-admin → Security credentials
+→ Access keys → Delete
+```
+
+### Step 6 — Delete IAM user (optional)
+```
+AWS Console → IAM → Users → cicd-admin → Delete
+Type username to confirm
+```
+
+### Step 7 — Delete local AWS credentials
+```bash
+# Windows
+del C:\Users\bhagwat.borole\.aws\credentials
+del C:\Users\bhagwat.borole\.aws\config
+```
+
+### Step 8 — Verify nothing is left running
+```bash
+# Should return empty or no cicd-demo resources
+aws ec2 describe-instances --filters "Name=tag:Name,Values=cicd-demo" --query 'Reservations[].Instances[].InstanceId'
+aws ecr describe-repositories --query 'repositories[?repositoryName==`cicd-demo`]'
+aws iam list-roles --query 'Roles[?contains(RoleName,`cicd-demo`)].[RoleName]'
+aws cloudwatch describe-alarms --alarm-names cicd-demo-app-errors --query 'MetricAlarms[].AlarmName'
+```
+
+All commands should return `[]` — you're fully cleaned up.
 
 ---
 
