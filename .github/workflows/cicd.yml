@@ -35,6 +35,7 @@ jobs:
       - name: Security gate (ECR scan)
         run: |
           ID=imageTag=$GITHUB_SHA
+          sleep 15
           aws ecr wait image-scan-complete --repository-name cicd-demo --image-id $ID
           CRITICAL=$(aws ecr describe-image-scan-findings --repository-name cicd-demo --image-id $ID \
             --query 'imageScanFindings.findingSeverityCounts.CRITICAL' --output text)
