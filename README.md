@@ -12,8 +12,8 @@ Live app: http://cicd-demo.<YOUR_EC2_IP>.nip.io
 flowchart TD
     DEV([Developer\ngit push]) --> BRANCH{Changed\npath?}
 
-    BRANCH -- infra/** --> INFRA
-    BRANCH -- app/tests/deploy --> GH
+    BRANCH -- "infra/**" --> INFRA
+    BRANCH -- "app / tests / deploy" --> GH
 
     subgraph INFRA [infra.yml -- Infrastructure Pipeline]
         direction TB
@@ -103,18 +103,18 @@ The HTML page (`app/index.html`) is kept separate from the Python server (`app/s
 | 5 | Vulnerability scanning | ECR scan-on-push | AWS scans every image automatically on push |
 | 6 | Security gate | GitHub Actions | Pipeline exits 1 if CRITICAL CVE count > 0 |
 | 7 | Keyless AWS auth | GitHub OIDC + IAM | Short-lived JWT token -- no stored keys, no rotation |
-| 8 | Infrastructure as code | Terraform | All 14 AWS resources defined, versioned, reproducible |
-| 8a | Automated infra pipeline | GitHub Actions | `infra.yml` -- plan on PR (posted as comment), apply on main push |
-| 8b | Infra concurrency lock | GitHub Actions | `concurrency: infra-$ref` -- prevents parallel Terraform runs |
-| 9 | Container orchestration | k3s | Full Kubernetes API -- rolling updates, rollback, probes |
-| 10 | Remote execution | AWS SSM | deploy.sh sent to EC2 -- no SSH port open, full audit trail |
-| 11 | Rolling deploy | kubectl | maxSurge: 1, maxUnavailable: 0 -- zero downtime |
-| 12 | Automatic rollback | kubectl rollout undo | Readiness probe failure triggers instant rollback |
-| 13 | Structured logging | JSON stdout | Every request: level, path, status, version |
-| 14 | Log streaming | CloudWatch Agent | Pod logs -> `/cicd-demo/app` log group |
-| 15 | Error alerting | CloudWatch Alarm | Triggers when ERROR count >= 1 per 60 seconds |
-| 16 | Smoke test | curl | Confirms new commit SHA is live after every deploy |
-| 17 | Free domain | nip.io | `cicd-demo.<YOUR_EC2_IP>.nip.io` -- no signup, instant |
+| 8 | Infrastructure as code | Terraform | All AWS resources defined, versioned, reproducible |
+| 9 | Automated infra pipeline | GitHub Actions | `infra.yml` -- plan on PR (posted as comment), apply on main push |
+| 10 | Infra concurrency lock | GitHub Actions | `concurrency: infra-$ref` -- prevents parallel Terraform runs |
+| 11 | Container orchestration | k3s | Full Kubernetes API -- rolling updates, rollback, probes |
+| 12 | Remote execution | AWS SSM | deploy.sh sent to EC2 -- no SSH port open, full audit trail |
+| 13 | Rolling deploy | kubectl | maxSurge: 1, maxUnavailable: 0 -- zero downtime |
+| 14 | Automatic rollback | kubectl rollout undo | Readiness probe failure triggers instant rollback |
+| 15 | Structured logging | JSON stdout | Every request: level, path, status, version |
+| 16 | Log streaming | CloudWatch Agent | Pod logs -> `/cicd-demo/app` log group |
+| 17 | Error alerting | CloudWatch Alarm | Triggers when ERROR count >= 1 per 60 seconds |
+| 18 | Smoke test | curl | Confirms new commit SHA is live after every deploy |
+| 19 | Free domain | nip.io | `cicd-demo.<YOUR_EC2_IP>.nip.io` -- no signup, instant |
 
 ---
 
@@ -184,7 +184,7 @@ terraform apply -var "github_sub_prefix=repo:<YOUR_GITHUB_USERNAME>/cicd-demo"
 
 After this, all future infra changes are applied automatically via `infra.yml`.
 
-Creates 14 AWS resources:
+Creates the following AWS resources:
 
 | Resource | Purpose |
 |---|---|
@@ -192,10 +192,11 @@ Creates 14 AWS resources:
 | EC2 t3.small | Runs k3s, Amazon Linux 2023 |
 | Security group | Port 80 open, no SSH (22 closed) |
 | IAM role (EC2) | SSM + ECR pull + CloudWatch write |
-| IAM instance profile | Attaches role to EC2 |
+| IAM role policy attachments (x3) | AmazonSSMManagedInstanceCore, ECRReadOnly, CloudWatchAgentServerPolicy |
+| IAM instance profile | Attaches EC2 role to instance |
 | IAM OIDC provider | Trusts GitHub Actions JWT tokens |
 | IAM role (GitHub) | Assumed by GitHub Actions via OIDC |
-| IAM role policy | ECR, SSM, S3, EC2, IAM, CloudWatch permissions |
+| IAM role policy (GitHub) | ECR, SSM, S3, EC2, IAM, CloudWatch permissions |
 | CloudWatch log group | `/cicd-demo/app`, 7 day retention |
 | CloudWatch metric filter | Counts lines containing `ERROR` |
 | CloudWatch alarm | Triggers when error count >= 1 per 60s |
@@ -288,7 +289,7 @@ python3 -m unittest discover -s tests -t . -v
 ## Rollback Demo
 
 ```bash
-# 1. Break the readiness probe
+# 1. Break the readiness probe (use Git Bash or WSL on Windows)
 sed -i 's|PROBE=/health|PROBE=/broken|' deploy/deploy.sh
 git add deploy/deploy.sh
 git commit -m "test: demonstrate automatic rollback"
